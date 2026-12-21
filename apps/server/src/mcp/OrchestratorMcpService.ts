@@ -207,6 +207,7 @@ import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlTo
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import * as DelegatedTaskImages from "./delegatedTaskImages.ts";
 
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
@@ -1912,6 +1913,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
+  const stageImages = yield* DelegatedTaskImages.makeStage;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
   const sql = yield* SqlClient.SqlClient;
@@ -3722,6 +3724,7 @@ const make = Effect.gen(function* () {
           ? undefined
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
       if (input.target !== undefined && environmentId !== undefined) {
+        if (input.images !== undefined) return yield* DelegatedTaskImages.remoteRefusal;
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         // The task's child runs as an ordinary thread there; this thread keeps the task.
@@ -3870,6 +3873,11 @@ const make = Effect.gen(function* () {
       // prepares, so a caller that goes away must not stop it in between.
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
+          // A retry replays the accepted command, which already carries its images.
+          const images = yield* stageImages(
+            commandId,
+            isRetryOfAcceptedDelegation ? undefined : input.images,
+          );
           // ThreadManagementService.dispatch is the chokepoint for this command
           // type's own enablement check, using the same command id and its
           // receipt-replay exemption, so no separate assert runs here.
@@ -3883,6 +3891,7 @@ const make = Effect.gen(function* () {
               parentRunId: parentRun.id,
               parentNodeId,
               task: taskPrompt(input),
+              ...(images === undefined ? {} : { attachments: images.attachments }),
               ...(title === undefined ? {} : { title }),
               modelSelection: target.modelSelection,
               runtimeMode,
@@ -3901,6 +3910,9 @@ const make = Effect.gen(function* () {
                       "orchestration_error",
                       `Unable to create delegated task: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
                     ),
+              ),
+              Effect.tapError(
+                () => images?.releaseUnless(threadManagement.hasReceipt(commandId)) ?? Effect.void,
               ),
             );
           const taskEvent = result.storedEvents.find(
@@ -5132,6 +5144,7 @@ export const layer: Layer.Layer<
   | ScheduledTaskService.ScheduledTaskService
   | ProjectService.ProjectService
   | SecretRequests.SecretRequests
+  | DelegatedTaskImages.Requirements
   | ServerSettings.ServerSettingsService
   | RemoteDelegation.RemoteDelegation
   | SqlClient.SqlClient

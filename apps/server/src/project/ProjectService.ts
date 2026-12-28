@@ -954,6 +954,8 @@ export const make = Effect.gen(function* () {
       if (child.parentThreadId !== parentId || claimed.has(child.threadId)) continue;
       // A side chat the user moved out of a lost folder stays, with its own subagents.
       if (child.sideChat) continue;
+      // A captain's threads from other projects are the user's own, so they stay too.
+      if ((yield* threadProjections.getThread(child.threadId)).takenOver != null) continue;
       claimed.add(child.threadId);
       yield* threadCommands.withLock(
         child.threadId,

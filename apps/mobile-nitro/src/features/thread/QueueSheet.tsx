@@ -1,3 +1,4 @@
+import { composerQuestions } from "@t3tools/client-runtime/state/captain";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   collectComposerModelMentions,
@@ -136,10 +137,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   );
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
-  const openQuestionCount = pendingRequests?.userInputs.length ?? 0;
+  const questions = pendingRequests?.userInputs ?? [];
+  const openQuestions = shell?.captain ? composerQuestions(questions) : questions;
   const editBlockedReason = queuedRunEditBlockedReason(
     {
-      openQuestionCount,
+      openQuestionCount: openQuestions.length,
       otherEditOpen: editing !== null && queuedRuns.some(({ run }) => run.id !== editing.runId),
     },
     m,
@@ -160,7 +162,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     if (entry === undefined) return;
     if (action === "edit") {
       // The row already being edited still leads back to the composer.
-      const blocked = editing?.runId === runId ? openQuestionCount > 0 : editBlockedReason !== null;
+      const blocked =
+        editing?.runId === runId ? openQuestions.length > 0 : editBlockedReason !== null;
       if (blocked || savingEdit || isQueuedRunEditSaving(target)) return;
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
       const followsThreadSelection = entry.message?.followsThreadSelection === true;
